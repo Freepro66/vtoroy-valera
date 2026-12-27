@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -36,12 +37,40 @@ data class ChatMessage(val role: String, val text: String)
 
 class MainActivity : ComponentActivity() {
     private var tts: TextToSpeech? = null
+    private var speechFinished: (() -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         tts = TextToSpeech(this) { status ->
-            if (status == TextToSpeech.SUCCESS) tts?.language = Locale("ru", "RU")
+            if (status == TextToSpeech.SUCCESS) {
+                val engine = tts ?: return@TextToSpeech
+                engine.language = Locale("ru", "RU")
+                val russianVoices = engine.voices.orEmpty()
+                    .filter { it.locale.language == "ru" }
+                    .sortedByDescending { it.quality }
+                val preferredVoice = russianVoices.firstOrNull { !it.isNetworkConnectionRequired }
+                    ?: russianVoices.firstOrNull()
+                if (preferredVoice != null) engine.voice = preferredVoice
+                engine.setSpeechRate(0.96f)
+                engine.setPitch(0.92f)
+            }
         }
+        tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) = Unit
+            override fun onDone(utteranceId: String?) {
+                if (utteranceId == "valera_reply") runOnUiThread {
+                    speechFinished?.invoke()
+                    speechFinished = null
+                }
+            }
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) {
+                if (utteranceId == "valera_reply") runOnUiThread {
+                    speechFinished?.invoke()
+                    speechFinished = null
+                }
+            }
+        })
         val prefs = getSharedPreferences("valera", MODE_PRIVATE)
         setContent {
             MaterialTheme {
@@ -49,7 +78,10 @@ class MainActivity : ComponentActivity() {
                     initialEndpoint = prefs.getString("endpoint", "https://api.openai.com/v1") ?: "",
                     initialModel = prefs.getString("model", "gpt-4o-mini") ?: "",
                     initialKey = prefs.getString("key", "") ?: "",
-                    onSpeak = { text -> tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "valera_reply") },
+                    onSpeak = { text, finished ->
+                        speechFinished = finished
+                        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "valera_reply")
+                    },
                     onSave = { endpoint, model, key ->
                         prefs.edit().putString("endpoint", endpoint).putString("model", model).putString("key", key).apply()
                     }
@@ -71,7 +103,7 @@ private fun ValeraScreen(
     initialEndpoint: String,
     initialModel: String,
     initialKey: String,
-    onSpeak: (String) -> Unit,
+    onSpeak: (String, () -> Unit) -> Unit,
     onSave: (String, String, String) -> Unit
 ) {
     var endpoint by remember { mutableStateOf(initialEndpoint) }
@@ -185,13 +217,8 @@ private fun ValeraScreen(
                     throw IllegalStateException("Сначала скачай бесплатную локальную модель в настройках. После этого Валера будет работать без интернета и API-ключа.")
                 }
                 messages.add(ChatMessage("assistant", answer))
-                onSpeak(answer)
-                if (voiceMode) {
-                    scope.launch {
-                        // Allow the spoken reply to finish before reopening the microphone.
-                        delay((answer.length * 65L).coerceIn(1400L, 14000L))
-                        if (voiceMode) speechLoop.listenAgain()
-                    }
+                onSpeak(answer) {
+                    if (voiceMode) speechLoop.listenAgain()
                 }
             } catch (e: Exception) {
                 error = e.message ?: "Не удалось получить ответ"
