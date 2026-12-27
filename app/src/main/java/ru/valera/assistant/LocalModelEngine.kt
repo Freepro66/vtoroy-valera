@@ -29,30 +29,59 @@ class LocalModelEngine(context: Context) {
     private var engine: Engine? = null
     private var conversation: Conversation? = null
     @Volatile private var loaded = false
+    @Volatile var activeBackend: String = "не загружен"
+        private set
 
     suspend fun load(modelFile: File) = withContext(dispatcher) {
         require(modelFile.isFile) { "Файл модели не найден" }
         releaseInternal()
 
-        val candidate = Engine(
-            EngineConfig(
-                modelPath = modelFile.absolutePath,
-                backend = Backend.CPU(),
-                cacheDir = appContext.cacheDir.absolutePath
-            )
-        )
-        candidate.initialize()
-        engine = candidate
-        conversation = candidate.createConversation(
-            ConversationConfig(
-                systemInstruction = Contents.of(
-                    "Ты Валера 2.0, локальный русскоязычный ИИ-помощник. " +
-                        "Отвечай естественно, точно, с чувством юмора и по делу. " +
-                        "Не выдумывай факты и честно говори, если чего-то не знаешь."
+        val commonCache = appContext.cacheDir.absolutePath
+        var selectedEngine: Engine? = null
+        try {
+            val gpuEngine = Engine(
+                EngineConfig(
+                    modelPath = modelFile.absolutePath,
+                    backend = Backend.GPU(),
+                    cacheDir = commonCache
                 )
             )
-        )
-        loaded = true
+            try {
+                gpuEngine.initialize()
+                selectedEngine = gpuEngine
+                activeBackend = "GPU"
+            } catch (_: Throwable) {
+                // Some phones do not expose a compatible OpenCL driver.
+                // A fresh CPU engine is the safe fallback.
+                val cpuEngine = Engine(
+                    EngineConfig(
+                        modelPath = modelFile.absolutePath,
+                        backend = Backend.CPU(),
+                        cacheDir = commonCache
+                    )
+                )
+                cpuEngine.initialize()
+                selectedEngine = cpuEngine
+                activeBackend = "CPU"
+            }
+
+            val newConversation = checkNotNull(selectedEngine).createConversation(
+                ConversationConfig(
+                    systemInstruction = Contents.of(
+                        "Ты Валера 2.0, локальный русскоязычный ИИ-помощник. " +
+                            "Отвечай естественно, точно, с чувством юмора и по делу. " +
+                            "Не выдумывай факты и честно говори, если чего-то не знаешь."
+                    )
+                )
+            )
+            engine = selectedEngine
+            conversation = newConversation
+            loaded = true
+        } catch (error: Throwable) {
+            selectedEngine?.close()
+            activeBackend = "ошибка загрузки"
+            throw error
+        }
     }
 
     fun stream(prompt: String, memoryContext: String = ""): Flow<String> = channelFlow {
@@ -82,5 +111,6 @@ class LocalModelEngine(context: Context) {
         engine?.close()
         engine = null
         loaded = false
+        activeBackend = "не загружен"
     }
 }
