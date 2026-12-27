@@ -113,19 +113,58 @@ private fun ValeraScreen(
         if (prompt.isEmpty() || busy) return
         input = ""
         messages.add(ChatMessage("user", prompt))
+        val lowerPrompt = prompt.lowercase(Locale.ROOT)
+        when {
+            lowerPrompt.startsWith("запомни") -> {
+                val fact = prompt.substringAfter("запомни").trim().trimStart(',', ':', '-', ' ')
+                    .removePrefix("что ").trim()
+                if (fact.isNotBlank()) {
+                    val count = LocalMemoryStore.add(context, fact)
+                    messages.add(ChatMessage("assistant", "Сохранил в локальную память на телефоне. Записей: $count."))
+                } else {
+                    messages.add(ChatMessage("assistant", "Скажи, что именно запомнить. Например: «Запомни, что я люблю короткие ответы»."))
+                }
+                return
+            }
+            lowerPrompt == "забудь всё" || lowerPrompt == "забудь все" -> {
+                LocalMemoryStore.clear(context)
+                messages.add(ChatMessage("assistant", "Локальная память очищена."))
+                return
+            }
+            lowerPrompt.startsWith("забудь ") -> {
+                val phrase = prompt.substringAfter("забудь").trim().trimStart(':', '-', ' ')
+                val count = if (phrase.isBlank()) LocalMemoryStore.all(context).size
+                    else LocalMemoryStore.remove(context, phrase)
+                if (phrase.isBlank()) LocalMemoryStore.clear(context)
+                messages.add(ChatMessage("assistant", "Готово. Осталось записей в локальной памяти: ${if (phrase.isBlank()) 0 else count}."))
+                return
+            }
+            lowerPrompt.contains("что ты помнишь") || lowerPrompt.contains("покажи память") -> {
+                val facts = LocalMemoryStore.all(context)
+                messages.add(ChatMessage("assistant", if (facts.isEmpty()) "Пока локальная память пустая." else
+                    "Вот что храню только на этом телефоне:\n" + facts.mapIndexed { i, item -> "${i + 1}. $item" }.joinToString("\n")))
+                return
+            }
+        }
         busy = true
         error = null
         scope.launch {
             try {
+                val memoryContext = LocalMemoryStore.contextForPrompt(context)
                 val answer = if (localEngine.isLoaded()) {
                     val generated = StringBuilder()
-                    localEngine.stream(prompt).collect { piece -> generated.append(piece) }
+                    localEngine.stream(prompt, memoryContext).collect { piece -> generated.append(piece) }
                     generated.toString().trim()
                 } else if (apiKey.isNotBlank()) {
                     withContext(Dispatchers.IO) {
                         val cleanBase = endpoint.trim().trimEnd('/')
                         val url = if (cleanBase.endsWith("/chat/completions")) cleanBase else "$cleanBase/chat/completions"
                         val history = JSONArray()
+                        if (memoryContext.isNotBlank()) {
+                            history.put(JSONObject().put("role", "system").put(
+                                "content", "Локальная память о пользователе. Используй только по теме:\n$memoryContext"
+                            ))
+                        }
                         messages.takeLast(20).forEach { msg ->
                             history.put(JSONObject().put("role", msg.role).put("content", msg.text))
                         }
@@ -333,10 +372,10 @@ private fun ValeraScreen(
                         },
                         enabled = !downloadingModel && !busy
                     ) {
-                        Text(if (localModelReady) "Переустановить локальную модель" else "Скачать бесплатную модель · 584 МБ")
+                        Text(if (localModelReady) "Переустановить локальную модель" else "Скачать бесплатную модель · 614 МБ")
                     }
                     Text(
-                        "Модель Gemma 3 1B, квантование INT4. Для загрузки нужен интернет и около 1 ГБ свободного места. После установки ответы генерируются на телефоне. Лицензия Gemma: условия Google.",
+                        "Qwen3 0.6B, официальная LiteRT-LM сборка, около 614 МБ, Apache 2.0. Для загрузки нужен интернет и около 1 ГБ свободного места. После установки ответы генерируются на телефоне. Скажи «Запомни, что…», чтобы добавить факт в локальную память, «Что ты помнишь?» для просмотра или «Забудь всё» для очистки.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Divider()
