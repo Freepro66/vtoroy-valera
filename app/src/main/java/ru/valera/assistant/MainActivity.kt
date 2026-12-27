@@ -86,7 +86,26 @@ private fun ValeraScreen(
     val context = LocalContext.current
     var voiceMode by remember { mutableStateOf(false) }
     var speechStatus by remember { mutableStateOf("Голосовой режим выключен") }
+    val localEngine = remember(context) { LocalModelEngine(context) }
+    var localModelReady by remember { mutableStateOf(false) }
+    var downloadingModel by remember { mutableStateOf(false) }
+    var modelProgress by remember { mutableStateOf(0) }
+    var modelStatus by remember { mutableStateOf("Локальная модель не установлена") }
     lateinit var speechLoop: ContinuousSpeechLoop
+
+    LaunchedEffect(localEngine) {
+        val installed = ModelStore.modelFile(context)
+        if (installed.isFile) {
+            modelStatus = "Загружаю локальную модель…"
+            try {
+                localEngine.load(installed)
+                localModelReady = true
+                modelStatus = "Локальная модель готова. Работаю без интернета."
+            } catch (e: Exception) {
+                modelStatus = "Модель не загрузилась: ${e.message ?: "ошибка"}"
+            }
+        }
+    }
 
     fun sendMessage() {
         val prompt = input.trim()
@@ -97,25 +116,33 @@ private fun ValeraScreen(
         error = null
         scope.launch {
             try {
-                val answer = withContext(Dispatchers.IO) {
-                    val cleanBase = endpoint.trim().trimEnd('/')
-                    val url = if (cleanBase.endsWith("/chat/completions")) cleanBase else "$cleanBase/chat/completions"
-                    val history = JSONArray()
-                    messages.takeLast(20).forEach { msg ->
-                        history.put(JSONObject().put("role", msg.role).put("content", msg.text))
+                val answer = if (localEngine.isLoaded()) {
+                    val generated = StringBuilder()
+                    localEngine.stream(prompt).collect { piece -> generated.append(piece) }
+                    generated.toString().trim()
+                } else if (apiKey.isNotBlank()) {
+                    withContext(Dispatchers.IO) {
+                        val cleanBase = endpoint.trim().trimEnd('/')
+                        val url = if (cleanBase.endsWith("/chat/completions")) cleanBase else "$cleanBase/chat/completions"
+                        val history = JSONArray()
+                        messages.takeLast(20).forEach { msg ->
+                            history.put(JSONObject().put("role", msg.role).put("content", msg.text))
+                        }
+                        val body = JSONObject().put("model", model.trim()).put("messages", history).toString()
+                            .toRequestBody("application/json; charset=utf-8".toMediaType())
+                        val request = Request.Builder().url(url).post(body)
+                            .header("Authorization", "Bearer ${apiKey.trim()}")
+                            .header("Content-Type", "application/json")
+                            .build()
+                        OkHttpClient().newCall(request).execute().use { response ->
+                            val raw = response.body?.string().orEmpty()
+                            if (!response.isSuccessful) throw IllegalStateException("Ошибка API ${response.code}: ${raw.take(500)}")
+                            JSONObject(raw).getJSONArray("choices").getJSONObject(0)
+                                .getJSONObject("message").getString("content").trim()
+                        }
                     }
-                    val body = JSONObject().put("model", model.trim()).put("messages", history).toString()
-                        .toRequestBody("application/json; charset=utf-8".toMediaType())
-                    val request = Request.Builder().url(url).post(body)
-                        .header("Authorization", "Bearer ${apiKey.trim()}")
-                        .header("Content-Type", "application/json")
-                        .build()
-                    OkHttpClient().newCall(request).execute().use { response ->
-                        val raw = response.body?.string().orEmpty()
-                        if (!response.isSuccessful) throw IllegalStateException("Ошибка API ${response.code}: ${raw.take(500)}")
-                        JSONObject(raw).getJSONArray("choices").getJSONObject(0)
-                            .getJSONObject("message").getString("content").trim()
-                    }
+                } else {
+                    throw IllegalStateException("Сначала скачай бесплатную локальную модель в настройках. После этого Валера будет работать без интернета и API-ключа.")
                 }
                 messages.add(ChatMessage("assistant", answer))
                 onSpeak(answer)
@@ -266,6 +293,8 @@ private fun ValeraScreen(
         }
     }
 
+    DisposableEffect(localEngine) { onDispose { scope.launch { localEngine.close() } } }
+
     if (showSettings) {
         AlertDialog(
             onDismissRequest = { showSettings = false },
@@ -275,7 +304,49 @@ private fun ValeraScreen(
                     OutlinedTextField(endpoint, { endpoint = it }, label = { Text("Адрес API") }, singleLine = true)
                     OutlinedTextField(model, { model = it }, label = { Text("Модель") }, singleLine = true)
                     OutlinedTextField(apiKey, { apiKey = it }, label = { Text("API-ключ") }, singleLine = true)
-                    Text("Ключ хранится только на этом телефоне. Не отправляй его никому.", style = MaterialTheme.typography.bodySmall)
+                    Divider()
+                    Text("БЕСПЛАТНЫЙ ЛОКАЛЬНЫЙ ИИ", style = MaterialTheme.typography.titleSmall)
+                    Text(modelStatus, style = MaterialTheme.typography.bodySmall)
+                    if (downloadingModel) {
+                        LinearProgressIndicator(progress = { modelProgress / 100f }, modifier = Modifier.fillMaxWidth())
+                        Text("$modelProgress%")
+                    }
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                downloadingModel = true
+                                modelProgress = 0
+                                modelStatus = "Подготовка загрузки модели…"
+                                try {
+                                    val file = ModelStore.downloadStarterModel(context) { percent ->
+                                        modelProgress = percent
+                                        modelStatus = "Скачиваю модель: $percent%"
+                                    }
+                                    modelStatus = "Проверка и запуск модели…"
+                                    localEngine.load(file)
+                                    localModelReady = true
+                                    modelStatus = "Локальная модель готова. Интернет и API-ключ не нужны."
+                                } catch (e: Exception) {
+                                    modelStatus = "Ошибка: ${e.message ?: "не удалось установить модель"}"
+                                } finally {
+                                    downloadingModel = false
+                                }
+                            }
+                        },
+                        enabled = !downloadingModel && !busy
+                    ) {
+                        Text(if (localModelReady) "Переустановить локальную модель" else "Скачать бесплатную модель · 584 МБ")
+                    }
+                    Text(
+                        "Модель Gemma 3 1B, квантование INT4. Для загрузки нужен интернет и около 1 ГБ свободного места. После установки ответы генерируются на телефоне. Лицензия Gemma: условия Google.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Divider()
+                    Text("Облачный API (необязательно)", style = MaterialTheme.typography.titleSmall)
+                    OutlinedTextField(endpoint, { endpoint = it }, label = { Text("Адрес API") }, singleLine = true)
+                    OutlinedTextField(model, { model = it }, label = { Text("Модель API") }, singleLine = true)
+                    OutlinedTextField(apiKey, { apiKey = it }, label = { Text("API-ключ") }, singleLine = true)
+                    Text("Если локальная модель установлена, она используется первой. API нужен только как дополнительный вариант.", style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = {
