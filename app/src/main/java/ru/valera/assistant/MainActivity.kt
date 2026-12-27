@@ -215,11 +215,10 @@ private fun ValeraScreen(
                         val cleanBase = endpoint.trim().trimEnd('/')
                         val url = if (cleanBase.endsWith("/chat/completions")) cleanBase else "$cleanBase/chat/completions"
                         val history = JSONArray()
-                        if (memoryContext.isNotBlank()) {
-                            history.put(JSONObject().put("role", "system").put(
-                                "content", "Ты Валера, голосовой помощник. " + personalityInstruction() + "\nЛокальная память о пользователе. Используй только по теме:\n" + memoryContext
-                            ))
-                        }
+                        history.put(JSONObject().put("role", "system").put(
+                            "content", "Ты Валера, голосовой помощник. " + personalityInstruction() +
+                                if (memoryContext.isNotBlank()) "\nЛокальная память о пользователе. Используй только по теме:\n" + memoryContext else ""
+                        ))
                         messages.takeLast(20).forEach { msg ->
                             history.put(JSONObject().put("role", msg.role).put("content", msg.text))
                         }
