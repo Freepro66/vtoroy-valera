@@ -50,7 +50,7 @@ class LocalModelEngine(context: Context) {
                 gpuEngine.initialize()
                 selectedEngine = gpuEngine
                 activeBackend = "GPU"
-            } catch (_: Throwable) {
+            } catch (_: Exception) {
                 // Some phones do not expose a compatible OpenCL driver.
                 // A fresh CPU engine is the safe fallback.
                 val cpuEngine = Engine(
