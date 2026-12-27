@@ -117,6 +117,12 @@ private fun ValeraScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val context = LocalContext.current
+    val personalityPrefs = remember(context) { context.getSharedPreferences("valera_personality", 0) }
+    var friendliness by remember { mutableFloatStateOf(personalityPrefs.getFloat("friendliness", 0.35f)) }
+    var enthusiasm by remember { mutableFloatStateOf(personalityPrefs.getFloat("enthusiasm", 0.75f)) }
+    var useHeadings by remember { mutableStateOf(personalityPrefs.getBoolean("headings", false)) }
+    var useEmoji by remember { mutableStateOf(personalityPrefs.getBoolean("emoji", false)) }
+    var style by remember { mutableStateOf(personalityPrefs.getString("style", "Циничный") ?: "Циничный") }
     var voiceMode by remember { mutableStateOf(false) }
     var speechStatus by remember { mutableStateOf("Голосовой режим выключен") }
     val localEngine = remember(context) { LocalModelEngine(context) }
@@ -138,6 +144,23 @@ private fun ValeraScreen(
                 modelStatus = "Модель не загрузилась: ${e.message ?: "ошибка"}"
             }
         }
+    }
+
+    fun personalityInstruction(): String {
+        val warmth = when {
+            friendliness < 0.25f -> "сдержанно и по делу, без лишней теплоты"
+            friendliness < 0.65f -> "дружелюбно, естественно, без заискивания"
+            else -> "очень дружелюбно, тепло и поддерживающе"
+        }
+        val energy = when {
+            enthusiasm < 0.25f -> "спокойная, ровная подача"
+            enthusiasm < 0.65f -> "умеренно энергичная подача"
+            else -> "живая, энергичная подача с выразительными реакциями"
+        }
+        return "Стиль общения: " + style + ". Тон: " + warmth + ". Энергия: " + energy + ". " +
+            (if (useHeadings) "Используй заголовки и списки, когда это помогает. " else "Не злоупотребляй заголовками и списками. Пиши естественными абзацами. ") +
+            (if (useEmoji) "Уместно используй эмодзи. " else "Не используй эмодзи. ") +
+            "Отвечай на русском, кратко и по существу, не повторяй выводы."
     }
 
     fun sendMessage() {
@@ -185,7 +208,7 @@ private fun ValeraScreen(
                 val memoryContext = LocalMemoryStore.contextForPrompt(context)
                 val answer = if (localEngine.isLoaded()) {
                     val generated = StringBuilder()
-                    localEngine.stream(prompt, memoryContext).collect { piece -> generated.append(piece) }
+                    localEngine.stream(prompt + "\n\n" + personalityInstruction(), memoryContext).collect { piece -> generated.append(piece) }
                     generated.toString().trim()
                 } else if (apiKey.isNotBlank()) {
                     withContext(Dispatchers.IO) {
@@ -194,7 +217,7 @@ private fun ValeraScreen(
                         val history = JSONArray()
                         if (memoryContext.isNotBlank()) {
                             history.put(JSONObject().put("role", "system").put(
-                                "content", "Локальная память о пользователе. Используй только по теме:\n$memoryContext"
+                                "content", "Ты Валера, голосовой помощник. " + personalityInstruction() + "\nЛокальная память о пользователе. Используй только по теме:\n" + memoryContext
                             ))
                         }
                         messages.takeLast(20).forEach { msg ->
@@ -406,6 +429,31 @@ private fun ValeraScreen(
                         style = MaterialTheme.typography.bodySmall
                     )
                     Divider()
+                    Text("ХАРАКТЕР И ГОЛОС", style = MaterialTheme.typography.titleSmall)
+                    Text("Голосовой профиль: Spruce-подобный · русский мужской тембр (зависит от голосов телефона)", style = MaterialTheme.typography.bodySmall)
+                    Text("Стиль общения")
+                    var styleMenu by remember { mutableStateOf(false) }
+                    Box {
+                        OutlinedButton(onClick = { styleMenu = true }) { Text(style) }
+                        DropdownMenu(expanded = styleMenu, onDismissRequest = { styleMenu = false }) {
+                            listOf("Циничный", "Дружеский", "Спокойный", "Деловой").forEach { option ->
+                                DropdownMenuItem(text = { Text(option) }, onClick = { style = option; styleMenu = false })
+                            }
+                        }
+                    }
+                    Text("Дружелюбие · " + (friendliness * 100).toInt() + "%")
+                    Slider(value = friendliness, onValueChange = { friendliness = it })
+                    Text("Энтузиазм · " + (enthusiasm * 100).toInt() + "%")
+                    Slider(value = enthusiasm, onValueChange = { enthusiasm = it })
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Заголовки и списки", modifier = Modifier.weight(1f))
+                        Switch(checked = useHeadings, onCheckedChange = { useHeadings = it })
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Эмодзи", modifier = Modifier.weight(1f))
+                        Switch(checked = useEmoji, onCheckedChange = { useEmoji = it })
+                    }
+                    Divider()
                     Text("Облачный API (необязательно)", style = MaterialTheme.typography.titleSmall)
                     OutlinedTextField(endpoint, { endpoint = it }, label = { Text("Адрес API") }, singleLine = true)
                     OutlinedTextField(model, { model = it }, label = { Text("Модель API") }, singleLine = true)
@@ -414,7 +462,17 @@ private fun ValeraScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { onSave(endpoint, model, apiKey); showSettings = false }) { Text("Сохранить") }
+                TextButton(onClick = {
+                    onSave(endpoint, model, apiKey)
+                    personalityPrefs.edit()
+                        .putFloat("friendliness", friendliness)
+                        .putFloat("enthusiasm", enthusiasm)
+                        .putBoolean("headings", useHeadings)
+                        .putBoolean("emoji", useEmoji)
+                        .putString("style", style)
+                        .apply()
+                    showSettings = false
+                }) { Text("Сохранить") }
             },
             dismissButton = { TextButton(onClick = { showSettings = false }) { Text("Отмена") } }
         )
