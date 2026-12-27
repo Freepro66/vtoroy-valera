@@ -11,10 +11,11 @@ import java.security.MessageDigest
 
 object ModelStore {
     private const val MODEL_URL =
-        "https://huggingface.co/cuesetac/gemma-3-1b-it-litertlm/resolve/main/Gemma3-1B-IT_multi-prefill-seq_q4_ekv4096.litertlm"
+        "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/main/Qwen3-0.6B.litertlm"
     private const val MODEL_SHA256 =
-        "1325ae366d31950f137c9c357b9fa89448b176d76998180c08ceaca78bba98be"
-    private const val MODEL_NAME = "valera-gemma-3-1b-int4.litertlm"
+        "c5f39b4191926786c3e6668b62af4d6eb15248dfc7a5348252a9b406f33f2108"
+    private const val MODEL_NAME = "qwen3-0.6b-litertlm.litertlm"
+    private const val MIN_MODEL_BYTES = 500L * 1024L * 1024L
 
     fun modelFile(context: Context): File =
         File(File(context.filesDir, "models"), MODEL_NAME)
@@ -24,7 +25,9 @@ object ModelStore {
         onProgress: suspend (Int) -> Unit
     ): File = withContext(Dispatchers.IO) {
         val target = modelFile(context)
-        if (target.isFile && sha256(target) == MODEL_SHA256) return@withContext target
+        if (target.isFile && target.length() >= MIN_MODEL_BYTES && sha256(target) == MODEL_SHA256) {
+            return@withContext target
+        }
 
         target.parentFile?.mkdirs()
         val temporary = File(target.parentFile, "$MODEL_NAME.download")
@@ -34,7 +37,7 @@ object ModelStore {
         OkHttpClient().newCall(request).execute().use { response ->
             if (!response.isSuccessful) error("Не удалось скачать модель: HTTP ${response.code}")
             val body = response.body ?: error("Сервер не передал файл модели")
-            val total = body.contentLength()
+            val total = body.contentLength().takeIf { it > 0 } ?: 614L * 1024L * 1024L
             val digest = MessageDigest.getInstance("SHA-256")
             body.byteStream().use { input ->
                 FileOutputStream(temporary).use { output ->
@@ -47,21 +50,20 @@ object ModelStore {
                         output.write(buffer, 0, count)
                         digest.update(buffer, 0, count)
                         copied += count
-                        if (total > 0) {
-                            val progress = ((copied * 100) / total).toInt()
-                            if (progress != lastProgress) {
-                                lastProgress = progress
-                                withContext(Dispatchers.Main) { onProgress(progress) }
-                            }
+                        val progress = ((copied * 100) / total).toInt().coerceIn(0, 99)
+                        if (progress != lastProgress) {
+                            lastProgress = progress
+                            withContext(Dispatchers.Main) { onProgress(progress) }
                         }
                     }
                     output.fd.sync()
+                    if (copied < MIN_MODEL_BYTES) error("Файл модели скачался не полностью")
                 }
             }
             val actualHash = digest.digest().joinToString("") { "%02x".format(it) }
             if (actualHash != MODEL_SHA256) {
                 temporary.delete()
-                error("Проверка целостности модели не пройдена. Повтори загрузку.")
+                error("Проверка SHA-256 не пройдена. Повреждённая модель удалена.")
             }
         }
 
@@ -69,6 +71,7 @@ object ModelStore {
             temporary.copyTo(target, overwrite = true)
             temporary.delete()
         }
+        withContext(Dispatchers.Main) { onProgress(100) }
         target
     }
 
