@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -180,26 +181,66 @@ private fun ValeraScreen(
         },
         bottomBar = {
             Surface(shadowElevation = 6.dp) {
-                Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = {
-                        if (voiceMode) {
-                            voiceMode = false
-                            speechLoop.stop()
-                        } else {
-                            microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                if (voiceMode) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Button(
+                            onClick = {
+                                voiceMode = false
+                                speechLoop.stop()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                        ) {
+                            Text("Завершить разговор")
                         }
-                    }) { Text(if (voiceMode) "⏹" else "🎙") }
-                    OutlinedTextField(
-                        value = input, onValueChange = { input = it },
-                        modifier = Modifier.weight(1f), placeholder = { Text("Напиши Валере…") },
-                        maxLines = 4
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Button(onClick = { sendMessage() }, enabled = !busy && input.isNotBlank()) { Text("➤") }
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { microphonePermission.launch(Manifest.permission.RECORD_AUDIO) }) {
+                            Text("🎙")
+                        }
+                        OutlinedTextField(
+                            value = input, onValueChange = { input = it },
+                            modifier = Modifier.weight(1f), placeholder = { Text("Напиши Валере…") },
+                            maxLines = 4
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Button(onClick = { sendMessage() }, enabled = !busy && input.isNotBlank()) { Text("➤") }
+                    }
                 }
             }
         }
     ) { padding ->
+        if (voiceMode) {
+            Box(
+                Modifier.fillMaxSize().padding(padding).padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(22.dp)) {
+                    Surface(
+                        modifier = Modifier.size(190.dp),
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
+                        shadowElevation = 24.dp
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text("В", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.displayLarge)
+                        }
+                    }
+                    Text(
+                        when {
+                            busy -> "Валера отвечает…"
+                            speechStatus.contains("Слушаю") || speechStatus.contains("Говори") -> "Слушаю тебя"
+                            else -> speechStatus
+                        },
+                        style = MaterialTheme.typography.headlineSmall
+                    )
+                    Text("Голосовой разговор", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        } else {
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 12.dp)) {
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -221,6 +262,7 @@ private fun ValeraScreen(
             LaunchedEffect(messages.size, busy) { if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1) }
             if (voiceMode) Text(speechStatus, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(6.dp))
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(8.dp)) }
+        }
         }
     }
 
