@@ -301,14 +301,11 @@ private fun ValeraScreen(
             title = { Text("Подключение ИИ") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(endpoint, { endpoint = it }, label = { Text("Адрес API") }, singleLine = true)
-                    OutlinedTextField(model, { model = it }, label = { Text("Модель") }, singleLine = true)
-                    OutlinedTextField(apiKey, { apiKey = it }, label = { Text("API-ключ") }, singleLine = true)
                     Divider()
                     Text("БЕСПЛАТНЫЙ ЛОКАЛЬНЫЙ ИИ", style = MaterialTheme.typography.titleSmall)
                     Text(modelStatus, style = MaterialTheme.typography.bodySmall)
                     if (downloadingModel) {
-                        LinearProgressIndicator(progress = { modelProgress / 100f }, modifier = Modifier.fillMaxWidth())
+                        LinearProgressIndicator(progress = modelProgress / 100f, modifier = Modifier.fillMaxWidth())
                         Text("$modelProgress%")
                     }
                     Button(
