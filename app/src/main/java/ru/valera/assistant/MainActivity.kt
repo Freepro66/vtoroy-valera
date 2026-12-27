@@ -1,9 +1,7 @@
 package ru.valera.assistant
 
-import android.app.Activity
+import android.Manifest
 import android.content.Intent
-import android.os.Bundle
-import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -17,9 +15,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -81,12 +81,10 @@ private fun ValeraScreen(
     val messages = remember { mutableStateListOf(ChatMessage("assistant", "Я Валера. Напиши мне или нажми на микрофон. Для ответов по сети укажи API-ключ в настройках.")) }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
-    val speechLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-            if (!spoken.isNullOrBlank()) input = spoken
-        }
-    }
+    val context = LocalContext.current
+    var voiceMode by remember { mutableStateOf(false) }
+    var speechStatus by remember { mutableStateOf("Голосовой режим выключен") }
+    lateinit var speechLoop: ContinuousSpeechLoop
 
     fun sendMessage() {
         val prompt = input.trim()
@@ -119,12 +117,57 @@ private fun ValeraScreen(
                 }
                 messages.add(ChatMessage("assistant", answer))
                 onSpeak(answer)
+                if (voiceMode) {
+                    scope.launch {
+                        // Allow the spoken reply to finish before reopening the microphone.
+                        delay((answer.length * 65L).coerceIn(1400L, 14000L))
+                        if (voiceMode) speechLoop.listenAgain()
+                    }
+                }
             } catch (e: Exception) {
                 error = e.message ?: "Не удалось получить ответ"
             } finally {
                 busy = false
             }
         }
+    }
+
+    speechLoop = remember(context) {
+        ContinuousSpeechLoop(
+            context = context,
+            onFinalText = { phrase ->
+                scope.launch {
+                    if (voiceMode && !busy) {
+                        input = phrase
+                        delay(120)
+                        sendMessage()
+                    }
+                }
+            },
+            onStatus = { speechStatus = it },
+            onFailure = { message ->
+                speechStatus = message
+                if (voiceMode && !busy) {
+                    scope.launch {
+                        delay(900)
+                        if (voiceMode) speechLoop.listenAgain()
+                    }
+                }
+            }
+        )
+    }
+    val microphonePermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            voiceMode = true
+            speechLoop.start()
+        } else {
+            error = "Нужен доступ к микрофону для голосового разговора"
+        }
+    }
+    DisposableEffect(speechLoop) {
+        onDispose { speechLoop.destroy() }
     }
 
     Scaffold(
@@ -138,13 +181,13 @@ private fun ValeraScreen(
             Surface(shadowElevation = 6.dp) {
                 Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = {
-                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
-                            putExtra(RecognizerIntent.EXTRA_PROMPT, "Говори, я слушаю")
+                        if (voiceMode) {
+                            voiceMode = false
+                            speechLoop.stop()
+                        } else {
+                            microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
                         }
-                        try { speechLauncher.launch(intent) } catch (_: Exception) { error = "На телефоне нет доступного распознавания речи" }
-                    }) { Text("🎙") }
+                    }) { Text(if (voiceMode) "⏹" else "🎙") }
                     OutlinedTextField(
                         value = input, onValueChange = { input = it },
                         modifier = Modifier.weight(1f), placeholder = { Text("Напиши Валере…") },
@@ -175,6 +218,7 @@ private fun ValeraScreen(
                 if (busy) item { Text("Валера думает…", style = MaterialTheme.typography.labelMedium) }
             }
             LaunchedEffect(messages.size, busy) { if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1) }
+            if (voiceMode) Text(speechStatus, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(6.dp))
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(8.dp)) }
         }
     }
