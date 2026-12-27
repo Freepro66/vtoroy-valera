@@ -101,7 +101,7 @@ private fun ValeraScreen(
             try {
                 localEngine.load(installed)
                 localModelReady = true
-                modelStatus = "Локальная модель готова. Работаю без интернета."
+                modelStatus = "Локальная модель готова. Работаю без интернета · ${localEngine.activeBackend}."
             } catch (e: Exception) {
                 modelStatus = "Модель не загрузилась: ${e.message ?: "ошибка"}"
             }
@@ -362,7 +362,7 @@ private fun ValeraScreen(
                                     modelStatus = "Проверка и запуск модели…"
                                     localEngine.load(file)
                                     localModelReady = true
-                                    modelStatus = "Локальная модель готова. Интернет и API-ключ не нужны."
+                                    modelStatus = "Локальная модель готова. Интернет и API-ключ не нужны · ${localEngine.activeBackend}."
                                 } catch (e: Exception) {
                                     modelStatus = "Ошибка: ${e.message ?: "не удалось установить модель"}"
                                 } finally {
