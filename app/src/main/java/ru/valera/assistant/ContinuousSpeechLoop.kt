@@ -2,16 +2,16 @@ package ru.valera.assistant
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import java.util.Locale
 
 /**
- * Keeps Android's speech recognition session cycling without opening the
- * Google voice-typing UI. The host pauses it while TTS is speaking and
- * calls listenAgain() when playback finishes.
+ * Hands-free speech loop. Prefer Android's on-device recognizer when the
+ * device exposes one; otherwise use the system recognizer and report that
+ * offline recognition is not available on this device.
  */
 class ContinuousSpeechLoop(
     context: Context,
@@ -22,9 +22,12 @@ class ContinuousSpeechLoop(
     private val appContext = context.applicationContext
     private var recognizer: SpeechRecognizer? = null
     private var active = false
+    private var usingOnDevice = false
 
     private val listener = object : RecognitionListener {
-        override fun onReadyForSpeech(params: Bundle?) { onStatus("Слушаю тебя…") }
+        override fun onReadyForSpeech(params: Bundle?) {
+            onStatus(if (usingOnDevice) "Слушаю офлайн…" else "Слушаю тебя…")
+        }
         override fun onBeginningOfSpeech() { onStatus("Говори…") }
         override fun onRmsChanged(rmsdB: Float) = Unit
         override fun onBufferReceived(buffer: ByteArray?) = Unit
@@ -49,9 +52,14 @@ class ContinuousSpeechLoop(
             return
         }
         if (recognizer == null) {
-            recognizer = SpeechRecognizer.createSpeechRecognizer(appContext).also {
-                it.setRecognitionListener(listener)
-            }
+            usingOnDevice = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)
+            recognizer = if (usingOnDevice) {
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext)
+            } else {
+                onStatus("На телефоне нет офлайн-распознавания. Использую системную службу речи.")
+                SpeechRecognizer.createSpeechRecognizer(appContext)
+            }.also { it.setRecognitionListener(listener) }
         }
         active = true
         listenAgain()
